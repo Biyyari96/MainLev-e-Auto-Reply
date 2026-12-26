@@ -1,0 +1,35 @@
+name: Build portable
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Decompresser le ZIP le plus recent
+        id: projet
+        run: |
+          $zip = Get-ChildItem *.zip | Sort-Object { [long](git log -1 --format=%ct -- $_.Name) } -Descending | Select-Object -First 1
+          if (-not $zip) { throw "Aucun ZIP dans le depot" }
+          Write-Host "ZIP utilise : $($zip.Name)"
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath src -Force
+          $csproj = Get-ChildItem src -Recurse -Filter MainLeveeAutoReply.csproj | Select-Object -First 1
+          if (-not $csproj) { throw "MainLeveeAutoReply.csproj absent du ZIP" }
+          $version = ([xml](Get-Content $csproj.FullName)).Project.PropertyGroup.Version
+          "chemin=$($csproj.FullName)" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Publier un seul exe
+        run: dotnet publish "${{ steps.projet.outputs.chemin }}" -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o publish
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MainLeveeAutoReply-${{ steps.projet.outputs.version }}-portable
+          path: publish/
+          if-no-files-found: error
